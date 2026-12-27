@@ -16,6 +16,7 @@ BOOKS = [
     "James", "1 Peter", "2 Peter", "1 John", "2 John", "3 John",
     "Jude", "Revelation"
 ]
+
 BOOK_ALIASES = {book.lower(): book for book in BOOKS}
 
 prefixes = {
@@ -34,13 +35,19 @@ BOOK_ALIASES["psalm"] = "Psalms"
 BOOK_ALIASES["song of songs"] = "Song of Solomon"
 
 
-def extract_references(transcript):
+def extract_references(transcript, command_only=False):
     book_pattern = "|".join(
         re.escape(book)
-for book in sorted(BOOK_ALIASES, key=len, reverse=True) 
-   )
+        for book in sorted(BOOK_ALIASES, key=len, reverse=True)
+    )
+
+    command_prefix = (
+        r"\b(?:open|turn\s+to|show|display)\s+"
+        if command_only else ""
+    )
 
     pattern = (
+        command_prefix +
         rf"\b({book_pattern})\s+"
         r"(?:chapter\s+)?(\d+)"
         r"(?:(?:\s*:\s*|\s*,?\s+verse\s+)(\d+))?\b"
@@ -58,7 +65,11 @@ for book in sorted(BOOK_ALIASES, key=len, reverse=True)
     return references
 
 
-
 if __name__ == "__main__":
-    transcript = "First Corinthians chapter 13 verse 4. Psalm 23 verse 1."
-    print(extract_references(transcript))
+    transcript = (
+        "In John 3:16 we learn about love. "
+        "Please open Romans 8:28."
+    )
+
+    print("Sermon notes:", extract_references(transcript))
+    print("Projection queue:", extract_references(transcript, command_only=True))
