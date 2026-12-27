@@ -37,6 +37,12 @@ BOOK_ALIASES["song of songs"] = "Song of Solomon"
 
 def extract_references(transcript, command_only=False):
     transcript = normalize_numbers(transcript)
+    transcript = re.sub(
+        r"\b(?:rumors|rumours)(?=\s+chapter\s+\d+\s*,?\s+verses?\s+\d+)",
+        "Romans",
+        transcript,
+        flags=re.IGNORECASE
+    )
     book_pattern = "|".join(
         re.escape(book)
         for book in sorted(BOOK_ALIASES, key=len, reverse=True)
