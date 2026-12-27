@@ -7,6 +7,7 @@ from transcribe import transcribe_audio
 from sermon_processor import process_transcript, resolve_reference
 
 app = FastAPI(title="PulpitRelay API")
+current_projection = None
 
 
 class TranscriptRequest(BaseModel):
@@ -42,6 +43,7 @@ class ProjectionRequest(BaseModel):
 
 @app.post("/projection/approve")
 def approve_projection(request: ProjectionRequest):
+    global current_projection
     if not request.approved:
         raise HTTPException(400, "Please approve the projection first")
 
@@ -54,4 +56,15 @@ def approve_projection(request: ProjectionRequest):
     if resolved is None:
         raise HTTPException(404, "Bible reference not found")
 
+    current_projection = resolved
     return resolved
+
+@app.get("/projection/current")
+def get_current_projection():
+    return {"projection": current_projection}
+
+@app.post("/projection/clear")
+def clear_projection():
+    global current_projection
+    current_projection = None
+    return {"projection": None}
