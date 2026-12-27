@@ -61,6 +61,9 @@ export default function App() {
     <main>
       <h1>PulpitRelay</h1>
       <p>Church control room</p>
+      <button onClick={() => window.open('/display', 'PulpitRelayProjector')}>
+  Open Projector
+</button>
 
       <textarea
         rows={5}
