@@ -6,9 +6,23 @@ def resolve_reference(reference):
     book = reference["book"]
     chapter = reference["chapter"]
     verse = reference["verse"]
+    end_verse = reference.get("end_verse")
 
     if verse is None:
         verses = get_chapter(book, chapter)
+
+    elif end_verse is not None:
+        if end_verse < verse:
+            return None
+
+        verses = [
+            item for item in get_chapter(book, chapter)
+            if verse <= item["verse"] <= end_verse
+        ]
+
+        if len(verses) != end_verse - verse + 1:
+            return None
+
     else:
         text = get_verse(book, chapter, verse)
         verses = [{"verse": verse, "text": text}] if text else []
@@ -44,5 +58,5 @@ def process_transcript(transcript):
 
 
 if __name__ == "__main__":
-    transcript = "In John 3:16 we learn about love. Open Romans 8:28. Open John 99:99."
+    transcript = "Open John 3:16 to 18."
     print(process_transcript(transcript))

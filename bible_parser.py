@@ -1,5 +1,5 @@
 import re
-
+from spoken_numbers import normalize_numbers 
 BOOKS = [
     "Genesis", "Exodus", "Leviticus", "Numbers", "Deuteronomy",
     "Joshua", "Judges", "Ruth", "1 Samuel", "2 Samuel",
@@ -36,6 +36,7 @@ BOOK_ALIASES["song of songs"] = "Song of Solomon"
 
 
 def extract_references(transcript, command_only=False):
+    transcript = normalize_numbers(transcript)
     book_pattern = "|".join(
         re.escape(book)
         for book in sorted(BOOK_ALIASES, key=len, reverse=True)
@@ -50,7 +51,8 @@ def extract_references(transcript, command_only=False):
         command_prefix +
         rf"\b({book_pattern})\s+"
         r"(?:chapter\s+)?(\d+)"
-        r"(?:(?:\s*:\s*|\s*,?\s+verse\s+)(\d+))?\b"
+        r"(?:(?:\s*:\s*|\s*,?\s+verses?\s+)(\d+)"
+        r"(?:\s*(?:[-–—]|to|through)\s*(\d+))?)?\b"
     )
 
     references = []
@@ -59,17 +61,15 @@ def extract_references(transcript, command_only=False):
         references.append({
             "book": BOOK_ALIASES[match.group(1).lower()],
             "chapter": int(match.group(2)),
-            "verse": int(match.group(3)) if match.group(3) else None
+            "verse": int(match.group(3)) if match.group(3) else None,
+            "end_verse": int(match.group(4)) if match.group(4) else None
         })
 
     return references
 
 
 if __name__ == "__main__":
-    transcript = (
-        "In John 3:16 we learn about love. "
-        "Please open Romans 8:28."
-    )
+    transcript = "Open John 3:16 to 18."
 
     print("Sermon notes:", extract_references(transcript))
     print("Projection queue:", extract_references(transcript, command_only=True))
