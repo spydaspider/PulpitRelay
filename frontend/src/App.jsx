@@ -5,6 +5,8 @@ export default function App() {
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
+  const [audio, setAudio] = useState(null);
+  const [loading, setLoading] = useState(false);
 
   async function processSermon() {
     setError('');
@@ -57,6 +59,30 @@ export default function App() {
     }
   }
 
+  async function transcribeSermon() {
+  if (!audio) return;
+  setLoading(true);
+  setError('');
+  try {
+    const formData = new FormData();
+    formData.append('audio', audio);
+
+    const response = await fetch('/sermon/transcribe', {
+      method: 'POST',
+      body: formData
+    });
+    if (!response.ok) throw new Error('Transcription failed');
+
+    const data = await response.json();
+    setTranscript(data.transcript);
+    setResult(data);
+  } catch (err) {
+    setError(err.message);
+  } finally {
+    setLoading(false);
+  }
+}
+
   return (
     <main>
       <h1>PulpitRelay</h1>
@@ -64,7 +90,10 @@ export default function App() {
       <button onClick={() => window.open('/display', 'PulpitRelayProjector')}>
   Open Projector
 </button>
-
+    <input type="file" accept="audio/*" onChange={e => setAudio(e.target.files[0])} />
+<button onClick={transcribeSermon} disabled={!audio || loading}>
+  {loading ? 'Transcribing...' : 'Transcribe audio'}
+</button>
       <textarea
         rows={5}
         value={transcript}
