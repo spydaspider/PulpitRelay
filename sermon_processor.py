@@ -38,16 +38,19 @@ def process_transcript(transcript):
     unresolved = []
     queue = []
 
-    for reference in extract_references(transcript):
-        if resolve_reference(reference):
+    references = extract_references(
+        transcript,
+        command_only=False
+    )
+
+    for reference in references:
+        resolved = resolve_reference(reference)
+
+        if resolved:
             notes.append(reference)
+            queue.append(resolved)
         else:
             unresolved.append(reference)
-
-    for reference in extract_references(transcript, command_only=True):
-        resolved = resolve_reference(reference)
-        if resolved:
-            queue.append(resolved)
 
     return {
         "transcript": transcript,
@@ -58,5 +61,10 @@ def process_transcript(transcript):
 
 
 if __name__ == "__main__":
-    transcript = "Open John 3:16 to 18."
+    transcript = (
+        "In Hebrews chapter 11 verse 1 we learn about faith. "
+        "Please open Second Timothy chapter 1 verse 7. "
+        "Let's turn to Psalm chapter 23 verse 1."
+    )
+
     print(process_transcript(transcript))
