@@ -114,6 +114,26 @@ def get_notes(sermon_id):
 
         return notes
 
+def update_notes(sermon_id, summary, key_points, reviewed):
+    init_db()
+
+    with sqlite3.connect(DB_PATH) as conn:
+        cursor = conn.execute("""
+            UPDATE sermon_notes
+            SET summary = ?,
+                key_points = ?,
+                reviewed = ?,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE sermon_id = ?
+        """, (
+            summary,
+            json.dumps(key_points),
+            int(reviewed),
+            sermon_id
+        ))
+
+        return cursor.rowcount > 0
+
 
 if __name__ == "__main__":
     init_db()
