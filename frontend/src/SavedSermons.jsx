@@ -10,6 +10,9 @@ export default function SavedSermons({ refreshKey }) {
   const [notes, setNotes] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [editing, setEditing] = useState(false);
+  const [draftSummary, setDraftSummary] = useState('');
+  const [draftPoints, setDraftPoints] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -73,7 +76,42 @@ export default function SavedSermons({ refreshKey }) {
       setBusy(false);
     }
   }
+ function startEditing() {
+  setDraftSummary(notes.summary);
+  setDraftPoints(notes.key_points.join('\n'));
+  setEditing(true);
+}
 
+async function saveEdits(reviewed) {
+  setBusy(true);
+  setError('');
+
+  try {
+    const response = await fetch(
+      `/sermon/saved/${selected.id}/notes`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          summary: draftSummary.trim(),
+          key_points: draftPoints.split('\n')
+            .map(point => point.trim())
+            .filter(Boolean),
+          reviewed
+        })
+      }
+    );
+
+    if (!response.ok) throw new Error('Could not save notes');
+
+    setNotes(await response.json());
+    setEditing(false);
+  } catch (err) {
+    setError(err.message);
+  } finally {
+    setBusy(false);
+  }
+}
   return (
     <section>
       <h2>Saved Sermons</h2>
@@ -111,7 +149,47 @@ export default function SavedSermons({ refreshKey }) {
                   <li key={index}>{point}</li>
                 ))}
               </ul>
+           {!editing && (
+  <button onClick={startEditing} disabled={busy}>
+    Edit Notes
+  </button>
+)}
 
+{editing && (
+  <section>
+    <h3>Edit Sermon Notes</h3>
+
+    <label>Summary</label>
+    <textarea
+      rows={5}
+      value={draftSummary}
+      disabled={busy}
+      onChange={e => setDraftSummary(e.target.value)}
+    />
+
+    <label>Key Points (one per line)</label>
+    <textarea
+      rows={8}
+      value={draftPoints}
+      disabled={busy}
+      onChange={e => setDraftPoints(e.target.value)}
+    />
+
+    <button disabled={busy || !draftSummary.trim() || !draftPoints.trim()}
+      onClick={() => saveEdits(false)}>
+      Save Draft
+    </button>
+
+    <button disabled={busy || !draftSummary.trim() || !draftPoints.trim()}
+      onClick={() => saveEdits(true)}>
+      Approve Notes
+    </button>
+
+    <button disabled={busy} onClick={() => setEditing(false)}>
+      Cancel
+    </button>
+  </section>
+)}
               <h3>Memory Verses</h3>
               {notes.memory_verses.map((ref, index) => (
                 <blockquote key={index}>
