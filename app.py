@@ -8,6 +8,8 @@ from bible_parser import BOOK_ALIASES
 from transcribe import transcribe_audio
 from sermon_processor import process_transcript, resolve_reference
 from navigation import extract_navigation_command, navigate_reference
+from sermon_database import save_sermon, list_sermons, get_sermon
+
 
 app = FastAPI(title="PulpitRelay API")
 
@@ -199,3 +201,17 @@ def create_sermon(request: SaveSermonRequest):
         "id": sermon_id,
         "message": "Sermon saved successfully"
     }
+
+@app.get("/sermon/saved")
+def saved_sermons():
+    return list_sermons()
+
+
+@app.get("/sermon/saved/{sermon_id}")
+def read_sermon(sermon_id: int):
+    sermon = get_sermon(sermon_id)
+
+    if sermon is None:
+        raise HTTPException(404, "Sermon not found")
+
+    return sermon

@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
-/* import { startLiveCapture } from './liveCapture';
- */
 import { startLiveCapture } from './BrowserSpeech';
+import SavedSermons from './SavedSermons';
+
 function mergeReferences(previous, incoming, refinedFrom) {
   const updated = [...previous];
 
@@ -31,9 +31,16 @@ export default function App() {
   const stopLiveRef = useRef(null);
   const sessionRef = useRef(0);
   const [navigating, setNavigating] = useState(false);
+  const [finishing, setFinishing] = useState(false);
+  const [sermonTitle, setSermonTitle] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [savedSermonId, setSavedSermonId] = useState(null);
+  const [processing, setProcessing] = useState(false);
 
 
   const [currentProjection, setCurrentProjection] = useState(undefined);
+
+  const transcriptBusy = listening || startingMic || finishing || loading || processing || saving;
 
 useEffect(() => {
   let active = true;
@@ -65,6 +72,8 @@ useEffect(() => {
   };
 }, []);
   async function processSermon() {
+    if (transcriptBusy || !transcript.trim()) return;
+    setProcessing(true);
     setError('');
     try {
       const response = await fetch('/sermon/process', {
@@ -74,8 +83,11 @@ useEffect(() => {
       });
       if (!response.ok) throw new Error('Could not process sermon');
       setResult(await response.json());
+      setSavedSermonId(null);
     } catch (err) {
       setError(err.message);
+    } finally {
+      setProcessing(false);
     }
   }
 
@@ -114,7 +126,7 @@ useEffect(() => {
   }
 
   async function transcribeSermon() {
-    if (!audio) return;
+    if (!audio || transcriptBusy) return;
     setLoading(true);
     setError('');
     try {
@@ -129,6 +141,7 @@ useEffect(() => {
       const data = await response.json();
       setTranscript(data.transcript);
       setResult(data);
+      setSavedSermonId(null);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -137,6 +150,9 @@ useEffect(() => {
   }
 
   async function startListening() {
+  if (transcriptBusy) return;
+  setSavedSermonId(null);
+  setSermonTitle('');
   setStartingMic(true);
   setError('');
   setTranscript('');
@@ -188,11 +204,19 @@ useEffect(() => {
   }
 }
 
-  function stopListening() {
-    stopLiveRef.current?.();
+ async function stopListening() {
+  setFinishing(true);
+
+  try {
+    await stopLiveRef.current?.();
+  } catch (err) {
+    setError(err.message);
+  } finally {
     stopLiveRef.current = null;
     setListening(false);
+    setFinishing(false);
   }
+}
    async function navigateProjection(command) {
   setNavigating(true);
   setError('');
@@ -216,6 +240,40 @@ useEffect(() => {
     setError(err.message);
   } finally {
     setNavigating(false);
+  }
+}
+
+async function saveCurrentSermon() {
+  if (transcriptBusy || !result || !sermonTitle.trim() ||
+      !transcript.trim() || savedSermonId !== null) return;
+
+  setSaving(true);
+  setError('');
+
+  try {
+    const response = await fetch('/sermon/save', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: sermonTitle.trim(),
+        transcript,
+        scripture_references: result.sermon_references ?? []
+      })
+    });
+
+    const data = await response.json();
+
+    if (!response.ok) {
+      throw new Error(typeof data.detail === 'string'
+        ? data.detail
+        : 'Could not save sermon');
+    }
+
+    setSavedSermonId(data.id);
+  } catch (err) {
+    setError(err.message);
+  } finally {
+    setSaving(false);
   }
 }
   return (
@@ -261,25 +319,29 @@ useEffect(() => {
       <h2>Live listening</h2>
       <button
         onClick={startListening}
-        disabled={listening || startingMic || loading}
+        disabled={transcriptBusy}
       >
         {startingMic ? 'Starting...' : 'Start Live Listening'}
       </button>
-      <button onClick={stopListening} disabled={!listening}>
+      <button onClick={stopListening} disabled={!listening || finishing}>
         Stop Listening
       </button>
-      {listening && <p>🔴 Listening live...</p>}
+      {finishing ? (
+        <p>Finishing transcript...</p>
+      ) : listening ? (
+        <p>🔴 Listening live...</p>
+      ) : null}
 
       <h2>Upload a recording</h2>
       <input
         type="file"
         accept="audio/*"
         onChange={e => setAudio(e.target.files[0])}
-        disabled={listening || startingMic || loading}
+        disabled={transcriptBusy}
       />
       <button
         onClick={transcribeSermon}
-        disabled={!audio || loading || listening || startingMic}
+        disabled={!audio || transcriptBusy}
       >
         {loading ? 'Transcribing...' : 'Transcribe audio'}
       </button>
@@ -288,16 +350,51 @@ useEffect(() => {
       <textarea
         rows={8}
         value={transcript}
-        onChange={e => setTranscript(e.target.value)}
+        onChange={e => {
+          setTranscript(e.target.value);
+          setResult(null);
+          setSavedSermonId(null);
+        }}
         placeholder="The sermon transcript will appear here..."
-        readOnly={listening || startingMic}
+        readOnly={transcriptBusy}
       />
       <button
         onClick={processSermon}
-        disabled={!transcript.trim() || listening || startingMic || loading}
+        disabled={!transcript.trim() || transcriptBusy}
       >
-        Process sermon
+        {processing ? 'Processing...' : 'Process sermon'}
       </button>
+
+      <div>
+  <h2>Save sermon</h2>
+
+  <input
+    value={sermonTitle}
+    onChange={e => {
+      setSermonTitle(e.target.value);
+      setSavedSermonId(null);
+    }}
+    placeholder="Enter sermon title"
+    disabled={saving}
+  />
+
+  <button
+    onClick={saveCurrentSermon}
+    disabled={
+      !sermonTitle.trim() ||
+      !transcript.trim() ||
+      !result ||
+      transcriptBusy ||
+      savedSermonId !== null
+    }
+  >
+    {saving ? 'Saving...' : 'Save Sermon'}
+  </button>
+
+  {savedSermonId !== null && (
+    <p>Sermon #{savedSermonId} saved successfully.</p>
+  )}
+</div>
 
       {error && <p role="alert">{error}</p>}
       {status && <p role="status">{status}</p>}
@@ -318,6 +415,7 @@ useEffect(() => {
           <button onClick={() => goLive(item)}>Go Live</button>
         </article>
       ))}
+      <SavedSermons refreshKey={savedSermonId} />
     </main>
   );
 }

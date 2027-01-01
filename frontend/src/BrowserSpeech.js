@@ -17,6 +17,18 @@ export async function startLiveCapture(onResult, onError) {
   let timer;
   let pending = Promise.resolve();
   let lastChapter = null;
+  let running = false;
+let stopPromise;
+let stopResolve;
+
+function finishStop() {
+  if (!stopResolve) return;
+
+  const resolve = stopResolve;
+  stopResolve = null;
+
+  pending.then(resolve, resolve);
+}
 
   function fail(message) {
     if (failed) return;
@@ -95,25 +107,55 @@ export async function startLiveCapture(onResult, onError) {
     fail(`Speech recognition: ${event.error}`);
   };
 
+   function startRecognition() {
+    recognition.start();
+    running = true;
+  }
+
   recognition.onend = () => {
-    if (!active) return;
+    running = false;
+
+    if (!active) {
+      finishStop();
+      return;
+    }
 
     timer = setTimeout(() => {
       if (!active) return;
 
       try {
-        recognition.start();
+        startRecognition();
       } catch (error) {
         fail(error.message);
       }
     }, 500);
   };
 
-  recognition.start();
+  startRecognition();
 
   return () => {
+    if (stopPromise) return stopPromise;
+
     active = false;
     clearTimeout(timer);
-    recognition.stop();
+
+    stopPromise = new Promise(resolve => {
+      stopResolve = resolve;
+
+      if (!running) {
+        finishStop();
+        return;
+      }
+
+      try {
+        recognition.stop();
+      } catch (error) {
+        running = false;
+        finishStop();
+        onError(error.message);
+      }
+    });
+
+    return stopPromise;
   };
 }
