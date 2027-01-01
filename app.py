@@ -3,7 +3,8 @@ from pydantic import BaseModel, Field
 from io import BytesIO
 from typing import Literal
 from threading import Lock
-
+from sermon_database import save_sermon
+from bible_parser import BOOK_ALIASES
 from transcribe import transcribe_audio
 from sermon_processor import process_transcript, resolve_reference
 from navigation import extract_navigation_command, navigate_reference
@@ -33,6 +34,20 @@ class NavigationRequest(BaseModel):
         "next_verse", "previous_verse",
         "next_chapter", "previous_chapter"
     ]
+
+class ScriptureReference(BaseModel):
+    book: str
+    chapter: int = Field(ge=1)
+    verse: int | None = Field(default=None, ge=1)
+    end_verse: int | None = Field(default=None, ge=1)
+
+
+class SaveSermonRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    transcript: str = Field(min_length=1, max_length=200000)
+    scripture_references: list[ScriptureReference] = Field(
+        default_factory=list
+    )
 
 
 @app.get("/")
@@ -148,3 +163,39 @@ def clear_projection():
         current_projection = None
 
     return {"projection": None}
+
+@app.post("/sermon/save", status_code=201)
+def create_sermon(request: SaveSermonRequest):
+    if not request.title.strip() or not request.transcript.strip():
+        raise HTTPException(400, "Title and transcript are required")
+
+    references = []
+
+    for item in request.scripture_references:
+        reference = item.model_dump()
+
+        book = BOOK_ALIASES.get(item.book.strip().lower())
+
+        if not book:
+            raise HTTPException(400, "Unknown Bible book")
+
+        reference["book"] = book
+
+        if item.end_verse is not None and item.verse is None:
+            raise HTTPException(400, "A range requires a starting verse")
+
+        if not resolve_reference(reference):
+            raise HTTPException(400, "Invalid Bible reference")
+
+        references.append(reference)
+
+    sermon_id = save_sermon(
+        request.title.strip(),
+        request.transcript,
+        references
+    )
+
+    return {
+        "id": sermon_id,
+        "message": "Sermon saved successfully"
+    }
