@@ -9,6 +9,9 @@ from transcribe import transcribe_audio
 from sermon_processor import process_transcript, resolve_reference
 from navigation import extract_navigation_command, navigate_reference
 from sermon_database import save_sermon, list_sermons, get_sermon
+from sermon_notes import generate_notes
+from sermon_database import get_sermon, save_notes, get_notes
+from openai import OpenAIError
 
 
 app = FastAPI(title="PulpitRelay API")
@@ -215,3 +218,35 @@ def read_sermon(sermon_id: int):
         raise HTTPException(404, "Sermon not found")
 
     return sermon
+
+@app.post("/sermon/saved/{sermon_id}/notes/generate")
+def generate_sermon_notes(sermon_id: int):
+    sermon = get_sermon(sermon_id)
+
+    if sermon is None:
+        raise HTTPException(404, "Sermon not found")
+
+    existing = get_notes(sermon_id)
+    if existing is not None:
+        return existing
+
+    try:
+        notes = generate_notes(
+            sermon["transcript"],
+            sermon["scripture_references"]
+        )
+    except (OpenAIError, RuntimeError):
+        raise HTTPException(502, "Could not generate sermon notes")
+
+    save_notes(sermon_id, notes)
+    return get_notes(sermon_id)
+
+
+@app.get("/sermon/saved/{sermon_id}/notes")
+def read_sermon_notes(sermon_id: int):
+    notes = get_notes(sermon_id)
+
+    if notes is None:
+        raise HTTPException(404, "Notes not generated yet")
+
+    return notes

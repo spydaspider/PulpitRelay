@@ -76,6 +76,43 @@ def get_sermon(sermon_id):
         )
 
         return sermon
+def save_notes(sermon_id, notes):
+    init_db()
+
+    with sqlite3.connect(DB_PATH) as conn:
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("""
+            INSERT INTO sermon_notes
+            (sermon_id, summary, key_points, memory_verses)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(sermon_id) DO NOTHING
+        """, (
+            sermon_id,
+            notes["summary"],
+            json.dumps(notes["key_points"]),
+            json.dumps(notes["memory_verses"])
+        ))
+
+
+def get_notes(sermon_id):
+    init_db()
+
+    with sqlite3.connect(DB_PATH) as conn:
+        conn.row_factory = sqlite3.Row
+        row = conn.execute(
+            "SELECT * FROM sermon_notes WHERE sermon_id = ?",
+            (sermon_id,)
+        ).fetchone()
+
+        if row is None:
+            return None
+
+        notes = dict(row)
+        notes["key_points"] = json.loads(notes["key_points"])
+        notes["memory_verses"] = json.loads(notes["memory_verses"])
+        notes["reviewed"] = bool(notes["reviewed"])
+
+        return notes
 
 
 if __name__ == "__main__":
