@@ -2,3 +2,5 @@
 /models/
 
 /.env
+
+/pulpitrelay.db*

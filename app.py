@@ -13,6 +13,7 @@ from sermon_notes import generate_notes
 from sermon_database import get_sermon, save_notes, get_notes
 from openai import OpenAIError
 from sermon_database import update_notes
+from sermon_database import list_approved_sermons
 
 
 app = FastAPI(title="PulpitRelay API")
@@ -251,6 +252,10 @@ def read_sermon_notes(sermon_id: int):
         raise HTTPException(404, "Notes not generated yet")
 
     return notes
+
+@app.get("/sermon/library")
+def sermon_library():
+    return list_approved_sermons()
 
 class UpdateNotesRequest(BaseModel):
     summary: str = Field(min_length=1, max_length=5000)

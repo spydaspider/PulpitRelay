@@ -17,6 +17,18 @@ def init_db():
             )
         """)
 
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS sermon_notes (
+                sermon_id INTEGER PRIMARY KEY,
+                summary TEXT NOT NULL,
+                key_points TEXT NOT NULL,
+                memory_verses TEXT NOT NULL,
+                reviewed INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (sermon_id) REFERENCES sermons(id)
+            )
+        """)
+
 
 def save_sermon(title, transcript, references):
     init_db()
@@ -133,6 +145,31 @@ def update_notes(sermon_id, summary, key_points, reviewed):
         ))
 
         return cursor.rowcount > 0
+
+def list_approved_sermons():
+    init_db()
+
+    with sqlite3.connect(DB_PATH) as conn:
+        conn.row_factory = sqlite3.Row
+
+        rows = conn.execute("""
+            SELECT s.id, s.title, s.created_at,
+                   n.summary, n.key_points, n.memory_verses
+            FROM sermons AS s
+            JOIN sermon_notes AS n ON s.id = n.sermon_id
+            WHERE n.reviewed = 1
+            ORDER BY s.created_at DESC
+        """).fetchall()
+
+        sermons = []
+
+        for row in rows:
+            sermon = dict(row)
+            sermon["key_points"] = json.loads(sermon["key_points"])
+            sermon["memory_verses"] = json.loads(sermon["memory_verses"])
+            sermons.append(sermon)
+
+        return sermons
 
 
 if __name__ == "__main__":
