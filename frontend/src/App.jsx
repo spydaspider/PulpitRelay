@@ -284,6 +284,9 @@ async function saveCurrentSermon() {
       <button onClick={() => window.open('/display', 'PulpitRelayProjector')}>
         Open Projector
       </button>
+      <button onClick={() => window.open('/library', '_blank', 'noopener,noreferrer')}>
+  Open Member Library
+</button>
       <h2>Currently Live</h2>
 <p>
   {currentProjection === undefined
