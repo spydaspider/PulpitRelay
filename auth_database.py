@@ -40,6 +40,30 @@ def create_user(username, password, role):
         """, (username, hashed, role))
 
         return cursor.lastrowid
+def authenticate_user(username, password):
+    init_auth_db()
+
+    if len(password) > 128:
+        return None
+
+    with sqlite3.connect(DB_PATH) as conn:
+        conn.row_factory = sqlite3.Row
+        user = conn.execute(
+            'SELECT * FROM users WHERE username = ?',
+            (username.strip().lower(),)
+        ).fetchone()
+
+    if user is None:
+        return None
+
+    if not password_hash.verify(password, user['password_hash']):
+        return None
+
+    return {
+        'id': user['id'],
+        'username': user['username'],
+        'role': user['role']
+    }
 
 
 if __name__ == '__main__':
