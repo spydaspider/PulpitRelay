@@ -1,24 +1,47 @@
 import { useState, useRef, useEffect } from 'react';
 import { startLiveCapture } from './BrowserSpeech';
 import SavedSermons from './SavedSermons';
+import './Studio.css';
+
+const EMPTY = [];
+
+function referenceLabel(item) {
+  return item.book + ' ' + item.chapter
+    + (item.verse != null ? ':' + item.verse : '')
+    + (item.end_verse != null ? '–' + item.end_verse : '');
+}
 
 function mergeReferences(previous, incoming, refinedFrom) {
   const updated = [...previous];
-
   if (refinedFrom) {
     const index = updated.findLastIndex(item =>
       item.book === refinedFrom.book &&
       item.chapter === refinedFrom.chapter &&
       item.verse == null
     );
-
-    if (index !== -1) {
-      updated.splice(index, 1);
-    }
+    if (index !== -1) updated.splice(index, 1);
   }
-
   return [...updated, ...incoming];
 }
+
+async function api(path, options) {
+  const response = await fetch(path, options);
+  const data = await response.json();
+  if (!response.ok) {
+    throw new Error(typeof data.detail === 'string'
+      ? data.detail : 'Request failed');
+  }
+  return data;
+}
+
+function jsonRequest(body) {
+  return {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  };
+}
+
 export default function App() {
   const [transcript, setTranscript] = useState('');
   const [result, setResult] = useState(null);
@@ -28,62 +51,113 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [listening, setListening] = useState(false);
   const [startingMic, setStartingMic] = useState(false);
-  const stopLiveRef = useRef(null);
-  const sessionRef = useRef(0);
-  const [navigating, setNavigating] = useState(false);
   const [finishing, setFinishing] = useState(false);
+  const [processing, setProcessing] = useState(false);
   const [sermonTitle, setSermonTitle] = useState('');
   const [saving, setSaving] = useState(false);
   const [savedSermonId, setSavedSermonId] = useState(null);
-  const [processing, setProcessing] = useState(false);
-
 
   const [currentProjection, setCurrentProjection] = useState(undefined);
+  const [versions, setVersions] = useState([]);
+  const [currentVersion, setCurrentVersion] = useState('WEB');
+  const [projectionBusy, setProjectionBusy] = useState(false);
+  const [changingVersion, setChangingVersion] = useState(false);
+  const [preview, setPreview] = useState(null);
+  const [previewError, setPreviewError] = useState('');
+  const [retry, setRetry] = useState(0);
 
-  const transcriptBusy = listening || startingMic || finishing || loading || processing || saving;
+  const stopLiveRef = useRef(null);
+  const sessionRef = useRef(0);
+  const actionRef = useRef(false);
+  const revisionRef = useRef(0);
 
-useEffect(() => {
-  let active = true;
-  let timer;
+  const transcriptBusy = listening || startingMic || finishing ||
+    loading || processing || saving || changingVersion;
 
-  async function refreshProjection() {
-    try {
-      const response = await fetch('/projection/current');
+  const rawQueue = result?.projection_queue ?? EMPTY;
+  const needsPreview = rawQueue.some(item => item.version !== currentVersion);
+  const previewReady = preview?.source === rawQueue &&
+    preview?.version === currentVersion;
+  const queue = !needsPreview ? rawQueue : previewReady ? preview.items : EMPTY;
 
-      if (!response.ok) throw new Error('Unavailable');
+  useEffect(() => {
+    let active = true;
+    let timer;
 
-      const data = await response.json();
-
-      if (active) setCurrentProjection(data.projection);
-    } catch {
-      if (active) setCurrentProjection(undefined);
-    } finally {
-      if (active) {
-        timer = setTimeout(refreshProjection, 1000);
+    async function refreshProjection() {
+      const revision = revisionRef.current;
+      try {
+        const data = await api('/projection/current');
+        if (active && revision === revisionRef.current && !actionRef.current) {
+          setCurrentProjection(data.projection);
+          if (data.current_version) setCurrentVersion(data.current_version);
+        }
+      } catch {
+        if (active && revision === revisionRef.current && !actionRef.current) {
+          setCurrentProjection(undefined);
+        }
+      } finally {
+        if (active) timer = setTimeout(refreshProjection, 1000);
       }
     }
-  }
 
-  refreshProjection();
+    api('/projection/versions')
+      .then(data => {
+        if (active) setVersions(data.versions);
+      })
+      .catch(err => {
+        if (active) setError(err.message);
+      });
 
-  return () => {
-    active = false;
-    clearTimeout(timer);
-  };
-}, []);
+    refreshProjection();
+
+    return () => {
+      active = false;
+      clearTimeout(timer);
+      sessionRef.current++;
+      const stop = stopLiveRef.current;
+      stopLiveRef.current = null;
+      if (stop) Promise.resolve(stop()).catch(() => {});
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!needsPreview) return;
+
+    let active = true;
+    setPreviewError('');
+
+    api('/projection/preview', jsonRequest({
+      version: currentVersion,
+      references: rawQueue.map(({ book, chapter, verse, end_verse }) => ({
+        book, chapter, verse, end_verse
+      }))
+    }))
+      .then(data => {
+        if (active) {
+          setPreview({
+            source: rawQueue,
+            version: data.version,
+            items: data.projection_queue,
+            unresolved: data.unresolved_references
+          });
+        }
+      })
+      .catch(err => {
+        if (active) setPreviewError(err.message);
+      });
+
+    return () => { active = false; };
+  }, [rawQueue, currentVersion, needsPreview, retry]);
+
   async function processSermon() {
     if (transcriptBusy || !transcript.trim()) return;
     setProcessing(true);
     setError('');
     try {
-      const response = await fetch('/sermon/process', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ transcript })
-      });
-      if (!response.ok) throw new Error('Could not process sermon');
-      setResult(await response.json());
+      setResult(await api('/sermon/process', jsonRequest({ transcript })));
       setSavedSermonId(null);
+      setStatus('Transcript processed');
     } catch (err) {
       setError(err.message);
     } finally {
@@ -91,37 +165,60 @@ useEffect(() => {
     }
   }
 
-  async function goLive(item) {
+  async function projectionAction(path, body, onSuccess) {
+    if (actionRef.current) return;
+    actionRef.current = true;
+    revisionRef.current++;
+    setProjectionBusy(true);
     setError('');
     setStatus('');
     try {
-      const response = await fetch('/projection/approve', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          book: item.book,
-          chapter: item.chapter,
-          verse: item.verse,
-          end_verse: item.end_verse,
-          approved: true
-        })
-      });
-      if (!response.ok) throw new Error('Projection failed');
-      setStatus('Passage is live');
+      const options = body == null ? { method: 'POST' } : jsonRequest(body);
+      onSuccess(await api(path, options));
     } catch (err) {
       setError(err.message);
+    } finally {
+      actionRef.current = false;
+      revisionRef.current++;
+      setProjectionBusy(false);
     }
   }
 
-  async function clearScreen() {
-    setError('');
-    setStatus('');
-    try {
-      const response = await fetch('/projection/clear', { method: 'POST' });
-      if (!response.ok) throw new Error('Could not clear screen');
+  function goLive(item) {
+    return projectionAction('/projection/approve', {
+      book: item.book, chapter: item.chapter, verse: item.verse,
+      end_verse: item.end_verse, approved: true
+    }, data => {
+      setCurrentProjection(data);
+      setStatus(referenceLabel(data) + ' is live');
+    });
+  }
+
+  function clearScreen() {
+    return projectionAction('/projection/clear', null, data => {
+      setCurrentProjection(data.projection);
       setStatus('Screen cleared');
-    } catch (err) {
-      setError(err.message);
+    });
+  }
+
+  function navigateProjection(command) {
+    return projectionAction('/projection/navigate', { command }, data => {
+      setCurrentProjection(data.projection);
+      setStatus(referenceLabel(data.projection) + ' is live');
+    });
+  }
+
+  async function changeVersion(version) {
+    if (version === currentVersion || actionRef.current) return;
+    setChangingVersion(true);
+    try {
+      await projectionAction('/projection/version', { version }, data => {
+        setCurrentVersion(data.current_version);
+        setCurrentProjection(data.projection);
+        setStatus('Translation changed to ' + data.current_version);
+      });
+    } finally {
+      setChangingVersion(false);
     }
   }
 
@@ -132,13 +229,9 @@ useEffect(() => {
     try {
       const formData = new FormData();
       formData.append('audio', audio);
-
-      const response = await fetch('/sermon/transcribe', {
-        method: 'POST',
-        body: formData
+      const data = await api('/sermon/transcribe', {
+        method: 'POST', body: formData
       });
-      if (!response.ok) throw new Error('Transcription failed');
-      const data = await response.json();
       setTranscript(data.transcript);
       setResult(data);
       setSavedSermonId(null);
@@ -150,275 +243,302 @@ useEffect(() => {
   }
 
   async function startListening() {
-  if (transcriptBusy) return;
-  setSavedSermonId(null);
-  setSermonTitle('');
-  setStartingMic(true);
-  setError('');
-  setTranscript('');
-  setResult(null);
+    if (transcriptBusy) return;
+    setSavedSermonId(null);
+    setSermonTitle('');
+    setStartingMic(true);
+    setError('');
+    setTranscript('');
+    setResult(null);
 
-  const session = ++sessionRef.current;
+    const session = ++sessionRef.current;
 
-  try {
-    stopLiveRef.current = await startLiveCapture(
-      data => {
+    try {
+      const stop = await startLiveCapture(data => {
         if (session !== sessionRef.current) return;
-
-        setTranscript(prev =>
-          `${prev} ${data.transcript}`.trim()
-        );
-
+        setTranscript(prev => (prev + ' ' + data.transcript).trim());
         setResult(prev => ({
           ...data,
           sermon_references: mergeReferences(
             prev?.sermon_references ?? [],
-            data.sermon_references,
+            data.sermon_references ?? [],
             data.refined_from
           ),
           unresolved_references: [
             ...(prev?.unresolved_references ?? []),
-            ...data.unresolved_references
+            ...(data.unresolved_references ?? [])
           ],
           projection_queue: mergeReferences(
             prev?.projection_queue ?? [],
-            data.projection_queue,
+            data.projection_queue ?? [],
             data.refined_from
           )
         }));
-      },
-      message => {
+      }, message => {
         if (session !== sessionRef.current) return;
-
         setError(message);
         setListening(false);
         stopLiveRef.current = null;
+      });
+
+      if (session !== sessionRef.current) {
+        await stop();
+        return;
       }
-    );
-
-    setListening(true);
-  } catch (err) {
-    setError(err.message);
-  } finally {
-    setStartingMic(false);
-  }
-}
-
- async function stopListening() {
-  setFinishing(true);
-
-  try {
-    await stopLiveRef.current?.();
-  } catch (err) {
-    setError(err.message);
-  } finally {
-    stopLiveRef.current = null;
-    setListening(false);
-    setFinishing(false);
-  }
-}
-   async function navigateProjection(command) {
-  setNavigating(true);
-  setError('');
-
-  try {
-    const response = await fetch('/projection/navigate', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ command })
-    });
-
-    const data = await response.json();
-
-    if (!response.ok) {
-      throw new Error(data.detail || 'Navigation failed');
+      stopLiveRef.current = stop;
+      setListening(true);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setStartingMic(false);
     }
-
-    setCurrentProjection(data.projection);
-    setStatus('Passage is live');
-  } catch (err) {
-    setError(err.message);
-  } finally {
-    setNavigating(false);
   }
-}
 
-async function saveCurrentSermon() {
-  if (transcriptBusy || !result || !sermonTitle.trim() ||
+  async function stopListening() {
+    setFinishing(true);
+    try {
+      await stopLiveRef.current?.();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      stopLiveRef.current = null;
+      setListening(false);
+      setFinishing(false);
+    }
+  }
+
+  async function saveCurrentSermon() {
+    if (transcriptBusy || !result || !sermonTitle.trim() ||
       !transcript.trim() || savedSermonId !== null) return;
 
-  setSaving(true);
-  setError('');
-
-  try {
-    const response = await fetch('/sermon/save', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+    setSaving(true);
+    setError('');
+    try {
+      const data = await api('/sermon/save', jsonRequest({
         title: sermonTitle.trim(),
         transcript,
         scripture_references: result.sermon_references ?? []
-      })
-    });
-
-    const data = await response.json();
-
-    if (!response.ok) {
-      throw new Error(typeof data.detail === 'string'
-        ? data.detail
-        : 'Could not save sermon');
+      }));
+      setSavedSermonId(data.id);
+      setStatus('Sermon saved successfully');
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSaving(false);
     }
-
-    setSavedSermonId(data.id);
-  } catch (err) {
-    setError(err.message);
-  } finally {
-    setSaving(false);
   }
-}
+
+  const live = currentProjection != null;
+  const listeningLabel = finishing ? 'Finishing' :
+    startingMic ? 'Starting' : listening ? 'Listening' : 'Standby';
+  const translatorDisabled = projectionBusy || startingMic ||
+    finishing || loading || processing || saving || !versions.length;
+
   return (
-    <main>
-      <h1>PulpitRelay</h1>
-      <p>Church control room</p>
+    <main className="pr-studio">
+      <header className="pr-topbar">
+        <div className="pr-brand">
+          <span className="pr-logo">PR</span>
+          <div>
+            <h1>PulpitRelay<span>.</span></h1>
+            <p>THE SUNDAY STUDIO</p>
+          </div>
+        </div>
+        <div className="pr-toolbar">
+          <span className={'pr-pill ' + (listening ? 'pr-online' : '')}>
+            <i /> {listeningLabel}
+          </span>
+          <label className="pr-version">
+            <span>BIBLE TRANSLATION</span>
+            <select value={currentVersion} disabled={translatorDisabled}
+              onChange={e => changeVersion(e.target.value)}>
+              {!versions.length && <option value={currentVersion}>{currentVersion}</option>}
+              {versions.map(version => (
+                <option key={version.code} value={version.code}>
+                  {version.code} · {version.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button className="pr-primary"
+            onClick={() => window.open('/display', 'PulpitRelayProjector')}>
+            Open projector ↗
+          </button>
+          <a className="pr-button" href="/library" target="_blank"
+            rel="noreferrer">Member library ↗</a>
+        </div>
+      </header>
 
-      <button onClick={() => window.open('/display', 'PulpitRelayProjector')}>
-        Open Projector
-      </button>
-      <button onClick={() => window.open('/library', '_blank', 'noopener,noreferrer')}>
-  Open Member Library
-</button>
-      <h2>Currently Live</h2>
-<p>
-  {currentProjection === undefined
-    ? 'Connecting to projector...'
-    : currentProjection === null
-      ? 'No passage live'
-      : `${currentProjection.book} ${currentProjection.chapter}${
-          currentProjection.verse != null
-            ? ':' + currentProjection.verse
-            : ''
-        }${
-          currentProjection.end_verse != null
-            ? '–' + currentProjection.end_verse
-            : ''
-        }`}
-</p>
-   <div>
-  {[
-    ['previous_chapter', 'Previous Chapter'],
-    ['previous', '← Back'],
-    ['next', 'Next →'],
-    ['next_chapter', 'Next Chapter']
-  ].map(([command, label]) => (
-    <button
-      key={command}
-      disabled={!currentProjection || navigating}
-      onClick={() => navigateProjection(command)}
-    >
-      {label}
-    </button>
-  ))}
-</div>
-      <h2>Live listening</h2>
-      <button
-        onClick={startListening}
-        disabled={transcriptBusy}
-      >
-        {startingMic ? 'Starting...' : 'Start Live Listening'}
-      </button>
-      <button onClick={stopListening} disabled={!listening || finishing}>
-        Stop Listening
-      </button>
-      {finishing ? (
-        <p>Finishing transcript...</p>
-      ) : listening ? (
-        <p>🔴 Listening live...</p>
-      ) : null}
+      <div className="pr-heading">
+        <div>
+          <span className="pr-eyebrow">01 / SERVICE CONTROL</span>
+          <h2>Every word, beyond the pulpit.</h2>
+        </div>
+        <span className="pr-small">One room. Every Scripture.</span>
+      </div>
 
-      <h2>Upload a recording</h2>
-      <input
-        type="file"
-        accept="audio/*"
-        onChange={e => setAudio(e.target.files[0])}
-        disabled={transcriptBusy}
-      />
-      <button
-        onClick={transcribeSermon}
-        disabled={!audio || transcriptBusy}
-      >
-        {loading ? 'Transcribing...' : 'Transcribe audio'}
-      </button>
+      {(error || status) && (
+        <div className={'pr-notice ' + (error ? 'pr-error' : '')}
+          role={error ? 'alert' : 'status'}>
+          {error || status}
+          <button onClick={() => { setError(''); setStatus(''); }}
+            aria-label="Dismiss notification">×</button>
+        </div>
+      )}
 
-      <h2>Sermon transcript</h2>
-      <textarea
-        rows={8}
-        value={transcript}
-        onChange={e => {
-          setTranscript(e.target.value);
-          setResult(null);
-          setSavedSermonId(null);
-        }}
-        placeholder="The sermon transcript will appear here..."
-        readOnly={transcriptBusy}
-      />
-      <button
-        onClick={processSermon}
-        disabled={!transcript.trim() || transcriptBusy}
-      >
-        {processing ? 'Processing...' : 'Process sermon'}
-      </button>
+      <div className="pr-grid">
+        <section className="pr-card pr-capture">
+          <div className="pr-card-head">
+            <div><span className="pr-eyebrow">01 / INPUT</span><h3>Listening desk</h3></div>
+            <span className={'pr-pill ' + (listening ? 'pr-online' : '')}>
+              <i /> {listeningLabel}
+            </span>
+          </div>
+          <div className={'pr-signal ' + (listening ? 'pr-signal-active' : '')}
+            aria-hidden="true">
+            {Array.from({ length: 13 }, (_, i) => <i key={i} />)}
+          </div>
+          <p className="pr-muted">
+            {listening ? 'Listening for scripture references...' :
+              finishing ? 'Finishing the final words...' : 'Ready when the preacher is.'}
+          </p>
+          <div className="pr-row">
+            <button className="pr-primary" onClick={startListening}
+              disabled={transcriptBusy}>
+              {startingMic ? 'Starting…' : 'Start live listening'}
+            </button>
+            <button onClick={stopListening} disabled={!listening || finishing}>
+              Stop
+            </button>
+          </div>
+          <div className="pr-divider" />
+          <h4>Upload a recording</h4>
+          <input type="file" accept="audio/*" disabled={transcriptBusy}
+            onChange={e => setAudio(e.target.files[0] ?? null)} />
+          <button onClick={transcribeSermon} disabled={!audio || transcriptBusy}>
+            {loading ? 'Transcribing…' : 'Transcribe audio'}
+          </button>
+          <div className="pr-divider" />
+          <label className="pr-field">
+            <span>Live transcript</span>
+            <textarea rows={7} value={transcript} readOnly={transcriptBusy}
+              onChange={e => {
+                setTranscript(e.target.value);
+                setResult(null);
+                setSavedSermonId(null);
+              }}
+              placeholder="Speak naturally, or type a Scripture reference…" />
+          </label>
+          <button onClick={processSermon}
+            disabled={!transcript.trim() || transcriptBusy}>
+            {processing ? 'Processing…' : 'Process transcript'}
+          </button>
+        </section>
 
-      <div>
-  <h2>Save sermon</h2>
+        <section className="pr-card pr-stage">
+          <div className="pr-card-head">
+            <div><span className="pr-eyebrow">02 / OUTPUT</span><h3>Live stage</h3></div>
+            <span className={'pr-pill ' + (live ? 'pr-onair' : '')}>
+              <i /> {currentProjection === undefined ? 'Connecting' : live ? 'On air' : 'Blank'}
+            </span>
+          </div>
+          <div className="pr-screen">
+            <span className="pr-screen-tag">PROJECTOR / {currentProjection?.version ?? currentVersion}</span>
+            {live ? (
+              <>
+                <h2>{referenceLabel(currentProjection)}</h2>
+                <div className="pr-scripture">
+                  {currentProjection.verses.map(v => (
+                    <p key={v.verse}><sup>{v.verse}</sup> {v.text}</p>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <div className="pr-screen-empty">
+                <span>✦</span><h2>{currentProjection === undefined ? 'Connecting…' : 'Ready for the Word'}</h2>
+                <p>Approve a passage to bring it onto the screen.</p>
+              </div>
+            )}
+          </div>
+          <div className="pr-nav">
+            {[
+              ['previous_chapter', '« Prev chapter'],
+              ['previous', '‹ Back'],
+              ['next', 'Next ›'],
+              ['next_chapter', 'Next chapter »']
+            ].map(([command, label]) => (
+              <button key={command} disabled={!live || projectionBusy}
+                onClick={() => navigateProjection(command)}>{label}</button>
+            ))}
+          </div>
+          <div className="pr-stage-footer">
+            <span className="pr-muted">Selected version · <strong>{currentVersion}</strong></span>
+            <button className="pr-danger" onClick={clearScreen}
+              disabled={!live || projectionBusy}>Clear screen</button>
+          </div>
+          <div className="pr-divider" />
+          <div className="pr-card-head">
+            <div><span className="pr-eyebrow">03 / ARCHIVE</span><h3>Save this sermon</h3></div>
+          </div>
+          <label className="pr-field">
+            <span>Sermon title</span>
+            <input value={sermonTitle} disabled={saving}
+              placeholder="e.g. Faith in difficult times"
+              onChange={e => {
+                setSermonTitle(e.target.value);
+                setSavedSermonId(null);
+              }} />
+          </label>
+          <button className="pr-primary" onClick={saveCurrentSermon}
+            disabled={!sermonTitle.trim() || !transcript.trim() ||
+              !result || transcriptBusy || savedSermonId !== null}>
+            {saving ? 'Saving…' : savedSermonId != null ? 'Sermon saved ✓' : 'Save sermon'}
+          </button>
+        </section>
 
-  <input
-    value={sermonTitle}
-    onChange={e => {
-      setSermonTitle(e.target.value);
-      setSavedSermonId(null);
-    }}
-    placeholder="Enter sermon title"
-    disabled={saving}
-  />
+        <section className="pr-card pr-queue">
+          <div className="pr-card-head">
+            <div><span className="pr-eyebrow">04 / UP NEXT</span><h3>Scripture queue</h3></div>
+            <span className="pr-count">{rawQueue.length}</span>
+          </div>
+          {needsPreview && !previewReady && (
+            <p className="pr-muted">Updating passages to {currentVersion}…</p>
+          )}
+          {previewError && needsPreview && !previewReady && (
+            <div role="alert">
+              <p>{previewError}</p>
+              <button onClick={() => setRetry(n => n + 1)}>Retry</button>
+            </div>
+          )}
+          {previewReady && needsPreview && preview.unresolved?.length > 0 && (
+            <p className="pr-muted">Some passages are unavailable in {currentVersion}.</p>
+          )}
+          {!rawQueue.length && (
+            <div className="pr-empty"><span>⌕</span><p>Scripture references will appear here as they are detected.</p></div>
+          )}
+          <div className="pr-queue-list">
+            {queue.map((item, index) => (
+              <article className="pr-queue-item" key={referenceLabel(item) + index}>
+                <div className="pr-queue-title">
+                  <strong>{referenceLabel(item)}</strong>
+                  <span>{item.version}</span>
+                </div>
+                <div className="pr-queue-text">
+                  {item.verses.map(v => <p key={v.verse}><sup>{v.verse}</sup> {v.text}</p>)}
+                </div>
+                <button disabled={projectionBusy} className="pr-go-live"
+                  onClick={() => goLive(item)}>Go live ↗</button>
+              </article>
+            ))}
+          </div>
+        </section>
+      </div>
 
-  <button
-    onClick={saveCurrentSermon}
-    disabled={
-      !sermonTitle.trim() ||
-      !transcript.trim() ||
-      !result ||
-      transcriptBusy ||
-      savedSermonId !== null
-    }
-  >
-    {saving ? 'Saving...' : 'Save Sermon'}
-  </button>
-
-  {savedSermonId !== null && (
-    <p>Sermon #{savedSermonId} saved successfully.</p>
-  )}
-</div>
-
-      {error && <p role="alert">{error}</p>}
-      {status && <p role="status">{status}</p>}
-
-      <h2>Projection queue</h2>
-      <button onClick={clearScreen}>Clear Screen</button>
-
-      {result?.projection_queue.map((item, index) => (
-        <article key={index}>
-          <h3>
-            {item.book} {item.chapter}
-            {item.verse ? `:${item.verse}` : ''}
-            {item.end_verse ? `–${item.end_verse}` : ''}
-          </h3>
-          {item.verses.map(v => (
-            <p key={v.verse}>{v.verse}. {v.text}</p>
-          ))}
-          <button onClick={() => goLive(item)}>Go Live</button>
-        </article>
-      ))}
-      <SavedSermons refreshKey={savedSermonId} />
+      <section className="pr-card pr-archive">
+        <span className="pr-eyebrow">05 / SERMON LIBRARY</span>
+        <SavedSermons refreshKey={savedSermonId} />
+      </section>
+      <footer className="pr-footer">PULPITRELAY / SERVICE WORKSPACE <span>Built for the message.</span></footer>
     </main>
   );
 }

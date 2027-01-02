@@ -4,3 +4,8 @@
 /.env
 
 /pulpitrelay.db*
+
+/data/bibles/
+/.venv/
+__pycache__/
+*.pyc

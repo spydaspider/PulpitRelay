@@ -7,7 +7,8 @@ export default defineConfig({
     port: 5174,
     proxy: {
       '/sermon': 'http://127.0.0.1:8001',
-      '/projection': 'http://127.0.0.1:8001'
+      '/projection': 'http://127.0.0.1:8001',
+      '/auth': 'http://127.0.0.1:8001'
     }
   }
 });

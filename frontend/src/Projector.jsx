@@ -1,52 +1,72 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef } from 'react';
+import './Studio.css';
 
 export default function Projector() {
   const [projection, setProjection] = useState(null);
+  const contentRef = useRef(null);
 
   useEffect(() => {
     let active = true;
+    let timer;
 
     async function refresh() {
       try {
         const response = await fetch('/projection/current', {
           cache: 'no-store'
         });
+
+        if (response.status === 401 || response.status === 403) {
+          if (active) setProjection(null);
+          return;
+        }
+
         if (!response.ok) return;
         const data = await response.json();
         if (active) setProjection(data.projection);
       } catch (err) {
         console.error(err);
+      } finally {
+        if (active) timer = setTimeout(refresh, 750);
       }
     }
 
     refresh();
-    const timer = setInterval(refresh, 750);
     return () => {
       active = false;
-      clearInterval(timer);
+      clearTimeout(timer);
     };
   }, []);
 
+  const reference = projection
+    ? projection.book + ' ' + projection.chapter
+      + (projection.verse != null ? ':' + projection.verse : '')
+      + (projection.end_verse != null ? '–' + projection.end_verse : '')
+    : '';
+
+  const version = projection?.version ?? 'WEB';
+  const textLength = projection?.verses.reduce((total, v) => total + v.text.length, 0) ?? 0;
+
+  useEffect(() => {
+    contentRef.current?.scrollTo({ top: 0 });
+  }, [reference, version]);
+
   return (
-    <div style={{
-      position: 'fixed', inset: 0, background: '#080d16',
-      color: 'white', display: 'grid', placeItems: 'center',
-      padding: '5vw', boxSizing: 'border-box', overflow: 'auto'
-    }}>
+    <main className={'pr-projector' + (projection ? ' pr-projector-live' : '')}>
       {projection && (
-        <div style={{ textAlign: 'center', maxWidth: '90vw' }}>
-          <h2 style={{ color: '#e8bb76' }}>
-            {projection.book} {projection.chapter}
-            {projection.verse ? `:${projection.verse}` : ''}
-            {projection.end_verse ? `–${projection.end_verse}` : ''}
-          </h2>
-          {projection.verses.map(v => (
-            <p key={v.verse} style={{ fontSize: 'clamp(24px, 4vw, 64px)', lineHeight: 1.4 }}>
-              {v.text}
-            </p>
-          ))}
+        <div className="pr-projector-content" ref={contentRef}>
+          <div className="pr-projector-label">
+            <span>HOLY SCRIPTURE</span><span>{version}</span>
+          </div>
+          <h1>{reference}</h1>
+          <div className="pr-projector-rule" />
+          <div className={'pr-projector-verses' + (textLength > 550 ? ' pr-projector-dense' : '')}>
+            {projection.verses.map(v => (
+              <p key={v.verse}><sup>{v.verse}</sup> {v.text}</p>
+            ))}
+          </div>
+          <div className="pr-projector-footer">PULPITRELAY</div>
         </div>
       )}
-    </div>
+    </main>
   );
 }
